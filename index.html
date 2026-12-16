@@ -75,6 +75,8 @@ footer{text-align:center;padding:20px;color:#b8ad91;font:italic 14px 'Cormorant 
 <div class="overlay" id="confirmOverlay"><div class="modal"><button class="close" data-close="confirmOverlay">×</button><h2 id="confirmTitle">Завершить неделю?</h2><p id="confirmText">Все листочки сохранятся в архиве, а доска станет новой.</p><div class="modal-actions"><button class="ghost" data-close="confirmOverlay">Отмена</button><button class="primary" id="confirmYes">Подтвердить</button></div></div></div>
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const SUPABASE_URL = 'https://jfkyxtepdxksdsvvfyhf.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_rN5Nn3jKWowA2w1CxHtEcg_hTn2rc9g';
 const key='hrGoodVibes_v1';
 const cats={win:{name:'Мои победы',emoji:'🎯',color:'yellow',tag:'Я молодец!'},thanks:{name:'Спасибо тебе',emoji:'💌',color:'pink',tag:'С теплом'},idea:{name:'Есть идея!',emoji:'💡',color:'green',tag:'Идея'},concern:{name:'Что беспокоит',emoji:'💭',color:'lavender',tag:'Важно'},note:{name:'Просто заметка',emoji:'✨',color:'cream',tag:'Мысль'}};
 const today=new Date();function weekRange(d){let x=new Date(d),day=(x.getDay()+6)%7;x.setDate(x.getDate()-day);let a=new Date(x),b=new Date(x);b.setDate(b.getDate()+6);return {start:a.toISOString().slice(0,10),end:b.toISOString().slice(0,10)}}
@@ -91,8 +93,32 @@ function seed(){let w=weekRange(today);let samples=[
 ['idea','Пятничные мини-итоги','Предлагаю раз в неделю делиться одним инсайтом или маленькой победой — без длинных отчётов.','Ира'],
 ['concern','Нужна ясность по приоритетам','Иногда одновременно прилетает несколько срочных задач. Давайте договоримся, как быстро сверять приоритеты.','']
 ];return samples.map((x,i)=>({id:uid(),category:x[0],title:x[1],message:x[2],author:x[3],anonymous:x[0]==='concern',paper:cats[x[0]].color,date:new Date(today.getTime()-((i*3)%6)*86400000).toISOString(),week:w.start,photo:null,reactions:{},comments:[],sample:true}));}
-let data=JSON.parse(localStorage.getItem(key)||'null')||{current:seed(),archive:[],capsules:[],admin:false};
-function save(){localStorage.setItem(key,JSON.stringify(data))}
+let data={current:seed(),archive:[],capsules:[],admin:false};
+let cloudReady=false;
+let saveQueue=Promise.resolve();
+
+function save(){
+  localStorage.setItem(key,JSON.stringify(data));
+  if(!cloudReady) return;
+  saveQueue=saveQueue.then(async()=>{
+    const response=await fetch(
+      `${SUPABASE_URL}/rest/v1/hr_app_state?on_conflict=singleton`,
+      {
+        method:'POST',
+        headers:{
+          apikey:SUPABASE_KEY,
+          Authorization:`Bearer ${SUPABASE_KEY}`,
+          'Content-Type':'application/json',
+          Prefer:'resolution=merge-duplicates,return=minimal'
+        },
+        body:JSON.stringify({singleton:true,state:data})
+      }
+    );
+    if(!response.ok) throw new Error(await response.text());
+  }).catch(error=>console.error('Ошибка сохранения:',error));
+  return saveQueue;
+}
+
 let currentWeek=weekRange(today).start,selectedId=null,afterConfirm=null;
 function noteHtml(n){let c=cats[n.category]||cats.note;let author=n.anonymous?'Анонимно':(n.author||'Без подписи');let angle=n.angle??(Math.random()*7-3.5);n.angle=angle;return `<article class="note ${n.paper==='auto'?c.color:n.paper||c.color}" style="--rot:${angle}deg" data-id="${n.id}"><span class="pin"></span>${n.sample?'<div class="sample">пример записи</div>':''}<h3>${esc(n.title)}</h3><div class="note-text">${esc(n.message.slice(0,190))}${n.message.length>190?'…':''}</div>${n.photo?`<img class="mini-photo" src="${n.photo}">`:''}<div class="note-foot"><span>${esc(author)}</span><span>${fmt(n.date.slice(0,10))}</span></div></article>`}
 function esc(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -133,6 +159,48 @@ $('#roleBtn').onclick=()=>{data.admin=!data.admin;save();$('#roleBtn').textConte
 $('#adminRestore').onclick=()=>{if(!data.admin)return;data.current.push(...seed());save();renderBoard()};
 function renderAll(){renderBoard();renderArchive();renderCapsules()}
 if(!localStorage.getItem('hrGV_name'))localStorage.setItem('hrGV_name','');
-$('#roleBtn').textContent=data.admin?'🛡 Режим: администратор':'👤 Режим: сотрудник';renderAll();
+async function startApp(){
+  try {
+    const response=await fetch(
+      `${SUPABASE_URL}/rest/v1/hr_app_state?select=state&singleton=eq.true&limit=1`,
+      {
+        headers:{
+          apikey:SUPABASE_KEY,
+          Authorization:`Bearer ${SUPABASE_KEY}`
+        }
+      }
+    );
+
+    if(!response.ok) throw new Error(await response.text());
+
+    const rows=await response.json();
+
+    if(rows.length && rows[0].state){
+      data=rows[0].state;
+    } else {
+      cloudReady=true;
+      await save();
+    }
+
+    cloudReady=true;
+    localStorage.setItem(key,JSON.stringify(data));
+
+    $('#roleBtn').textContent=data.admin
+      ?'🛡 Режим: администратор'
+      :'👤 Режим: сотрудник';
+
+    renderAll();
+
+  } catch(error) {
+    console.error('Ошибка загрузки:',error);
+    $('#roleBtn').textContent=data.admin
+      ?'🛡 Режим: администратор'
+      :'👤 Режим: сотрудник';
+    renderAll();
+    alert('Не удалось подключиться к общей базе. Проверьте интернет и настройки Supabase.');
+  }
+}
+
+startApp();
 </script>
 </body></html>
