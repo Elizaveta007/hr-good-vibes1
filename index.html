@@ -135,7 +135,30 @@ function newForm(){ $('#noteForm').reset();$('#editId').value='';$('#formTitle')
 $('#category').onchange=()=>$('#thanksField').hidden=$('#category').value!=='thanks';
 $('#anonymous').onchange=()=>{if($('#anonymous').checked&&!$('#author').value)$('#author').value='';};
 $('#addBtn').onclick=newForm;
-$('#noteForm').onsubmit=async e=>{e.preventDefault();let id=$('#editId').value,old=id?findNote(id):null,file=$('#photo').files[0],photo=old?.photo||null;if(file){photo=await new Promise(res=>{let r=new FileReader();r.onload=()=>res(r.result);r.readAsDataURL(file)})}
+$('#noteForm').onsubmit=async e=>{e.preventDefault();let id=$('#editId').value,old=id?findNote(id):null,file=$('#photo').files[0],photo=old?.photo||null;if(file){
+  const path=`${Date.now()}-${crypto.randomUUID()}-${file.name.replace(/[^\w.-]/g,'_')}`;
+
+  const response=await fetch(
+    `${SUPABASE_URL}/storage/v1/object/hr-photos/${path}`,
+    {
+      method:'POST',
+      headers:{
+        apikey:SUPABASE_KEY,
+        Authorization:`Bearer ${SUPABASE_KEY}`,
+        'Content-Type':file.type,
+        'x-upsert':'true'
+      },
+      body:file
+    }
+  );
+
+  if(!response.ok){
+    alert('Не удалось загрузить фотографию. Попробуйте ещё раз.');
+    return;
+  }
+
+  photo=`${SUPABASE_URL}/storage/v1/object/public/hr-photos/${path}`;
+}
 let cat=$('#category').value,n={id:id||uid(),category:cat,title:$('#title').value.trim(),message:$('#message').value.trim(),author:$('#author').value.trim(),anonymous:$('#anonymous').checked,paper:$('#paper').value==='auto'?cats[cat].color:$('#paper').value,recipient:$('#recipient').value.trim(),date:old?.date||new Date().toISOString(),week:old?.week||currentWeek,photo,reactions:old?.reactions||{},comments:old?.comments||[],sample:false,angle:old?.angle??(Math.random()*8-4)};
 if(old){let i=data.current.findIndex(x=>x.id===id);if(i>=0)data.current[i]=n;else{data.archive.forEach(a=>{let j=a.notes.findIndex(x=>x.id===id);if(j>=0)a.notes[j]=n})}}else data.current.unshift(n);
 if(n.author)localStorage.setItem('hrGV_name',n.author);save();close('formOverlay');renderAll();};
